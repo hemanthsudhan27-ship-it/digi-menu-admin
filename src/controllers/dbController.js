@@ -1,29 +1,382 @@
 const { prisma } = require('../config/db');
 
-// @desc    Database health, latency & row counts across all enterprise tables
+const REQUIRED_TABLES = [
+  'stores',
+  'admins',
+  'categories',
+  'menu_items',
+  'tables',
+  'orders',
+  'order_items',
+];
+
+function extractPgShortVersion(versionStr) {
+  const match = String(versionStr || '').match(/PostgreSQL\s+([^\s]+)/i);
+  return match ? `PostgreSQL ${match[1]}` : 'PostgreSQL';
+}
+
+// @desc    Real PostgreSQL diagnostics, write probe, table stats & domain integrity checkup
 // @route   GET /api/superadmin/db/health
 exports.getDbHealth = async (req, res, next) => {
+  const checkupStart = Date.now();
   try {
-    const start = Date.now();
-    await prisma.$queryRaw`SELECT 1`;
-    const latencyMs = Date.now() - start;
+    // 1. Cold/initial ping + warm steady-state round-trip ping
+    const initStart = Date.now();
+    await prisma.$queryRawUnsafe('SELECT 1');
+    const initialPingMs = Date.now() - initStart;
 
-    const [stores, admins, categories, menuItems, tables, orders, orderItems] = await Promise.all([
-      prisma.store.count(),
-      prisma.admin.count(),
-      prisma.category.count(),
-      prisma.menuItem.count(),
-      prisma.table.count(),
-      prisma.order.count(),
-      prisma.orderItem.count(),
+    const warmStart = Date.now();
+    await prisma.$queryRawUnsafe('SELECT 1');
+    const warmPingMs = Date.now() - warmStart;
+
+    // 2. Live PostgreSQL server telemetry, connection pool & table stats
+    const [
+      serverRows,
+      maxConnRows,
+      activityRows,
+      tableStatRows,
+      schemaTableRows,
+      countsResult,
+    ] = await Promise.all([
+      prisma.$queryRawUnsafe(`
+        SELECT
+          current_database() AS database_name,
+          current_user AS db_user,
+          version() AS pg_version,
+          pg_database_size(current_database())::bigint AS size_bytes,
+          pg_size_pretty(pg_database_size(current_database())) AS size_pretty,
+          pg_postmaster_start_time() AS started_at
+      `),
+      prisma.$queryRawUnsafe(
+        `SELECT setting::int AS max_conn FROM pg_settings WHERE name = 'max_connections'`
+      ),
+      prisma.$queryRawUnsafe(`
+        SELECT
+          COALESCE(state, 'background') AS state,
+          wait_event_type,
+          COUNT(*)::int AS count
+        FROM pg_stat_activity
+        WHERE datname = current_database()
+        GROUP BY state, wait_event_type
+      `),
+      prisma.$queryRawUnsafe(`
+        SELECT
+          s.relname AS table_name,
+          s.n_live_tup::bigint AS live_rows,
+          s.n_dead_tup::bigint AS dead_tuples,
+          pg_total_relation_size(s.relid)::bigint AS total_bytes,
+          pg_size_pretty(pg_total_relation_size(s.relid)) AS total_pretty,
+          pg_indexes_size(s.relid)::bigint AS index_bytes,
+          pg_size_pretty(pg_indexes_size(s.relid)) AS index_pretty,
+          s.last_vacuum,
+          s.last_autovacuum,
+          s.last_analyze,
+          s.last_autoanalyze
+        FROM pg_stat_user_tables s
+        WHERE s.schemaname = 'public'
+        ORDER BY pg_total_relation_size(s.relid) DESC, s.relname ASC
+      `),
+      prisma.$queryRawUnsafe(`
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+      `),
+      Promise.all([
+        prisma.store.count(),
+        prisma.admin.count(),
+        prisma.category.count(),
+        prisma.menuItem.count(),
+        prisma.table.count(),
+        prisma.order.count(),
+        prisma.orderItem.count(),
+      ]),
     ]);
+
+    const [stores, admins, categories, menuItems, tables, orders, orderItems] = countsResult;
+
+    // 3. Live transactional write + readback + rollback probe (zero persistent mutation)
+    let writeProbe;
+    const writeStart = Date.now();
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(
+          'CREATE TEMP TABLE _sa_health_probe (id INT, note TEXT) ON COMMIT DROP'
+        );
+        await tx.$executeRawUnsafe("INSERT INTO _sa_health_probe VALUES (1, 'ok')");
+        const rows = await tx.$queryRawUnsafe(
+          'SELECT id, note FROM _sa_health_probe WHERE id = 1'
+        );
+        if (!Array.isArray(rows) || rows.length !== 1 || rows[0].note !== 'ok') {
+          throw new Error('Readback verification failed in write probe');
+        }
+        throw new Error('ROLLBACK_PROBE_OK');
+      });
+    } catch (probeErr) {
+      if (probeErr.message === 'ROLLBACK_PROBE_OK') {
+        writeProbe = {
+          ok: true,
+          durationMs: Date.now() - writeStart,
+          detail: 'Temp write, readback & clean rollback verified',
+        };
+      } else {
+        writeProbe = {
+          ok: false,
+          durationMs: Date.now() - writeStart,
+          detail: probeErr.message || 'Write probe failed',
+        };
+      }
+    }
+
+    // 4. Domain data integrity queries
+    const [
+      flagshipActiveCount,
+      orphanNonSuperAdmins,
+      orphanCategories,
+      orphanMenuItems,
+      orphanTables,
+      orphanOrders,
+      activeStoresWithoutOwner,
+      staleOccupiedTables,
+      unlinkedOrderItems,
+    ] = await Promise.all([
+      prisma.store.count({ where: { isDefault: true, isActive: true } }),
+      prisma.admin.count({ where: { role: { not: 'superadmin' }, storeId: null } }),
+      prisma.category.count({ where: { storeId: null } }),
+      prisma.menuItem.count({ where: { storeId: null } }),
+      prisma.table.count({ where: { storeId: null } }),
+      prisma.order.count({ where: { storeId: null } }),
+      prisma.store.findMany({
+        where: {
+          isActive: true,
+          admins: { none: { role: 'admin' } },
+        },
+        select: { id: true, name: true, slug: true },
+      }),
+      prisma.table.findMany({
+        where: {
+          status: 'occupied',
+          store: {
+            orders: {
+              none: { status: { notIn: ['completed', 'cancelled'] } },
+            },
+          },
+        },
+        select: { id: true, tableNo: true, store: { select: { name: true } } },
+      }),
+      prisma.orderItem.count({
+        where: {
+          OR: [{ orderId: '' }, { menuItemId: '' }],
+        },
+      }),
+    ]);
+
+    const srv = serverRows[0] || {};
+    const startedAt = srv.started_at ? new Date(srv.started_at) : null;
+    const uptimeSeconds = startedAt
+      ? Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 1000))
+      : null;
+
+    const maxConnections = Number(maxConnRows[0]?.max_conn || 0);
+    let totalConnections = 0;
+    let activeConnections = 0;
+    let idleConnections = 0;
+    let waitingLocks = 0;
+
+    for (const row of activityRows) {
+      const c = Number(row.count || 0);
+      totalConnections += c;
+      if (row.state === 'active') activeConnections += c;
+      if (row.state === 'idle') idleConnections += c;
+      if (row.wait_event_type === 'Lock') waitingLocks += c;
+    }
+
+    const utilizationPct =
+      maxConnections > 0 ? Math.round((totalConnections / maxConnections) * 1000) / 10 : 0;
+
+    const tableStats = tableStatRows.map((t) => {
+      const liveRows = Number(t.live_rows || 0);
+      const deadTuples = Number(t.dead_tuples || 0);
+      const denom = liveRows + deadTuples;
+      const deadRatioPct = denom > 0 ? Math.round((deadTuples / denom) * 1000) / 10 : 0;
+      return {
+        tableName: t.table_name,
+        liveRows,
+        deadTuples,
+        deadRatioPct,
+        totalBytes: Number(t.total_bytes || 0),
+        totalPretty: t.total_pretty || '0 bytes',
+        indexBytes: Number(t.index_bytes || 0),
+        indexPretty: t.index_pretty || '0 bytes',
+        lastVacuum: t.last_vacuum,
+        lastAutovacuum: t.last_autovacuum,
+        lastAnalyze: t.last_analyze,
+        lastAutoAnalyze: t.last_autoanalyze,
+      };
+    });
+
+    const existingTableSet = new Set(schemaTableRows.map((r) => r.table_name));
+    const missingTables = REQUIRED_TABLES.filter((t) => !existingTableSet.has(t));
+    const totalOrphans =
+      orphanNonSuperAdmins + orphanCategories + orphanMenuItems + orphanTables + orphanOrders + unlinkedOrderItems;
+
+    const bloatedTables = tableStats.filter((t) => t.deadTuples > 100 && t.deadRatioPct > 25);
+    const maxDeadTuples = tableStats.reduce((m, t) => Math.max(m, t.deadTuples), 0);
+
+    // 5. Build structured checkup report
+    const checks = [
+      {
+        key: 'schema_tables',
+        name: 'Core Schema Tables',
+        category: 'Schema',
+        status: missingTables.length === 0 ? 'pass' : 'fail',
+        metric: `${REQUIRED_TABLES.length - missingTables.length}/${REQUIRED_TABLES.length} present`,
+        detail:
+          missingTables.length === 0
+            ? 'All 7 DigiMenu tables exist in public schema.'
+            : `Missing tables: ${missingTables.join(', ')}`,
+      },
+      {
+        key: 'ping_latency',
+        name: 'Network & Ping Latency',
+        category: 'Connectivity',
+        status: warmPingMs < 600 ? 'pass' : warmPingMs < 2000 ? 'warn' : 'fail',
+        metric: `${warmPingMs} ms warm (${initialPingMs} ms initial)`,
+        detail:
+          initialPingMs > 1200 && warmPingMs < 600
+            ? 'Cold compute wake-up detected on initial ping; warm queries are fast.'
+            : warmPingMs < 600
+              ? 'Steady round-trip latency within healthy Neon threshold.'
+              : 'Elevated latency to Neon PostgreSQL endpoint.',
+      },
+      {
+        key: 'write_probe',
+        name: 'Transactional Write & Rollback',
+        category: 'Read/Write',
+        status: writeProbe.ok ? 'pass' : 'fail',
+        metric: `${writeProbe.durationMs} ms`,
+        detail: writeProbe.detail,
+      },
+      {
+        key: 'connection_pool',
+        name: 'Connection Pool & Lock Waiters',
+        category: 'Engine',
+        status:
+          waitingLocks > 0 || utilizationPct >= 85
+            ? 'fail'
+            : utilizationPct >= 65
+              ? 'warn'
+              : 'pass',
+        metric: `${totalConnections}/${maxConnections || '?'} conns (${waitingLocks} locks)`,
+        detail:
+          waitingLocks > 0
+            ? `${waitingLocks} query session(s) currently waiting on table/row locks.`
+            : `Pool usage ${utilizationPct}% (${activeConnections} active, ${idleConnections} idle).`,
+      },
+      {
+        key: 'flagship_store',
+        name: 'Active Flagship Default Store',
+        category: 'Tenant Integrity',
+        status: flagshipActiveCount > 0 ? 'pass' : 'fail',
+        metric: `${flagshipActiveCount} active flagship`,
+        detail:
+          flagshipActiveCount > 0
+            ? 'Default flagship store is present and active.'
+            : 'No active default flagship store found.',
+        fixAction: flagshipActiveCount === 0 ? 'seed_defaults' : null,
+        fixLabel: flagshipActiveCount === 0 ? 'Sync Default Store' : null,
+      },
+      {
+        key: 'orphaned_records',
+        name: 'Tenant Store-Isolation Integrity',
+        category: 'Tenant Integrity',
+        status: totalOrphans === 0 ? 'pass' : 'warn',
+        metric: `${totalOrphans} orphan row(s)`,
+        detail:
+          totalOrphans === 0
+            ? 'Every store account, category, menu item, table, and order is linked to a store.'
+            : `Orphaned rows — admins:${orphanNonSuperAdmins}, categories:${orphanCategories}, menu:${orphanMenuItems}, tables:${orphanTables}, orders:${orphanOrders}.`,
+        fixAction: totalOrphans > 0 ? 'seed_defaults' : null,
+        fixLabel: totalOrphans > 0 ? 'Link Orphan Rows' : null,
+      },
+      {
+        key: 'owner_coverage',
+        name: 'Active Store Owner Coverage',
+        category: 'Tenant Integrity',
+        status: activeStoresWithoutOwner.length === 0 ? 'pass' : 'warn',
+        metric: `${activeStoresWithoutOwner.length} store(s) unowned`,
+        detail:
+          activeStoresWithoutOwner.length === 0
+            ? 'Every active store has at least one Store Owner (admin) assigned.'
+            : `Active store(s) without an admin owner: ${activeStoresWithoutOwner.map((s) => s.name).join(', ')}.`,
+      },
+      {
+        key: 'table_occupancy_sync',
+        name: 'Table Occupancy vs Active Orders',
+        category: 'Operational',
+        status: staleOccupiedTables.length === 0 ? 'pass' : 'warn',
+        metric: `${staleOccupiedTables.length} stale table(s)`,
+        detail:
+          staleOccupiedTables.length === 0
+            ? 'All occupied tables match stores with active kitchen/dining orders.'
+            : `${staleOccupiedTables.length} occupied table(s) belong to stores with 0 active orders.`,
+        fixAction: staleOccupiedTables.length > 0 ? 'reset_tables' : null,
+        fixLabel: staleOccupiedTables.length > 0 ? 'Reset Stale Tables' : null,
+      },
+      {
+        key: 'dead_tuple_bloat',
+        name: 'Vacuum & Dead Tuple Hygiene',
+        category: 'Storage',
+        status: bloatedTables.length === 0 ? 'pass' : 'warn',
+        metric: `${bloatedTables.length} bloated table(s)`,
+        detail:
+          bloatedTables.length === 0
+            ? `No high-bloat tables (highest dead tuple count: ${maxDeadTuples}).`
+            : `High dead-tuple ratio on: ${bloatedTables.map((t) => `${t.tableName} (${t.deadTuples})`).join(', ')}.`,
+      },
+    ];
+
+    const passed = checks.filter((c) => c.status === 'pass').length;
+    const warnings = checks.filter((c) => c.status === 'warn').length;
+    const failed = checks.filter((c) => c.status === 'fail').length;
+    const overallStatus = failed > 0 ? 'UNHEALTHY' : warnings > 0 ? 'DEGRADED' : 'HEALTHY';
 
     res.status(200).json({
       success: true,
       data: {
         status: 'connected',
+        overallStatus,
         provider: 'postgresql (Neon)',
-        latencyMs,
+        latencyMs: warmPingMs,
+        initialPingMs,
+        warmPingMs,
+        totalCheckupMs: Date.now() - checkupStart,
+        serverInfo: {
+          databaseName: srv.database_name || 'neondb',
+          dbUser: srv.db_user || 'unknown',
+          pgVersionShort: extractPgShortVersion(srv.pg_version),
+          pgVersionFull: srv.pg_version || '',
+          sizeBytes: Number(srv.size_bytes || 0),
+          sizePretty: srv.size_pretty || '0 bytes',
+          startedAt: startedAt ? startedAt.toISOString() : null,
+          uptimeSeconds,
+        },
+        connections: {
+          total: totalConnections,
+          active: activeConnections,
+          idle: idleConnections,
+          waitingLocks,
+          maxConnections,
+          utilizationPct,
+        },
+        writeProbe,
+        summary: {
+          passed,
+          warnings,
+          failed,
+          totalChecks: checks.length,
+        },
+        checks,
+        tables: tableStats,
         counts: {
           stores,
           admins,

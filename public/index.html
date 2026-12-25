@@ -323,11 +323,68 @@
 
         <!-- VIEW 4: DATABASE & DEVELOPER TOOLS -->
         <section id="view-database" class="view hidden">
+          <!-- LIVE DATABASE HEALTH CHECKUP -->
+          <div class="card db-health-banner mb-20">
+            <div class="card-header">
+              <div>
+                <h3>Live Database Health Checkup</h3>
+                <p id="db-engine-meta" class="muted small">Running live diagnostics against Neon PostgreSQL...</p>
+              </div>
+              <div class="filter-bar">
+                <span id="db-overall-badge" class="badge badge-orange">Checking...</span>
+                <button id="btn-run-checkup" class="btn btn-primary" type="button">↻ Run Live Checkup</button>
+              </div>
+            </div>
+
+            <div id="db-telemetry-grid" class="grid-4 mt-16"></div>
+
+            <div class="section-subhead mt-20">
+              <h4>Diagnostic &amp; Integrity Checks</h4>
+              <span id="db-checks-summary" class="muted small">9 live checks across schema, connectivity, locks, write-probe &amp; tenant isolation</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Diagnostic Check</th>
+                    <th>Status</th>
+                    <th>Observed Metric</th>
+                    <th>Details</th>
+                    <th>Remediation</th>
+                  </tr>
+                </thead>
+                <tbody id="db-checks-body"></tbody>
+              </table>
+            </div>
+
+            <div class="section-subhead mt-20">
+              <h4>Per-Table Storage &amp; Vacuum Health</h4>
+              <span class="muted small">Live catalog stats from pg_stat_user_tables</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Table</th>
+                    <th>Live Rows</th>
+                    <th>Dead Tuples</th>
+                    <th>Dead Ratio</th>
+                    <th>Total Size</th>
+                    <th>Index Size</th>
+                    <th>Last Auto-Analyze</th>
+                  </tr>
+                </thead>
+                <tbody id="db-tables-body"></tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="grid-2-uneven">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>Database Health &amp; Quick Controls</h3>
+                  <h3>Entity Counts &amp; Quick Controls</h3>
                   <p class="muted small">Safe maintenance tools for Neon PostgreSQL.</p>
                 </div>
               </div>

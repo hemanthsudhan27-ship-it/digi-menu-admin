@@ -67,8 +67,41 @@ body {
   margin-top: 24px;
 }
 
+.mt-20 {
+  margin-top: 20px;
+}
+
 .mb-16 {
   margin-bottom: 16px;
+}
+
+.mb-20 {
+  margin-bottom: 20px;
+}
+
+.db-health-banner {
+  border-color: var(--border-orange);
+  background: linear-gradient(180deg, #fffaf5 0%, #ffffff 110px);
+}
+
+.section-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.section-subhead h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.warn-card {
+  border-color: var(--border-orange);
+  background: linear-gradient(180deg, #fff7ed 0%, #ffffff 60%);
 }
 
 code {

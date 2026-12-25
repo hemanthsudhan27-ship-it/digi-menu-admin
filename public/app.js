@@ -139,9 +139,25 @@ function renderServices() {
     return;
   }
 
+  const dbCheckStatus = state.dbHealth?.overallStatus;
+  const dbDegraded = dbCheckStatus === 'DEGRADED';
+  const dbUnhealthy = dbCheckStatus === 'UNHEALTHY';
   const allOk = s.superadmin?.online && s.database?.online && s.backend?.online && s.frontend?.online;
-  pill.className = `badge ${allOk ? 'badge-green' : 'badge-red'}`;
-  pill.textContent = allOk ? 'All Systems Online' : 'Attention Needed';
+
+  if (!allOk || dbUnhealthy) {
+    pill.className = 'badge badge-red';
+    pill.textContent = 'Attention Needed';
+  } else if (dbDegraded) {
+    pill.className = 'badge badge-orange';
+    pill.textContent = 'DB Warnings';
+  } else {
+    pill.className = 'badge badge-green';
+    pill.textContent = 'All Systems Online';
+  }
+
+  const dbSummarySub = state.dbHealth?.summary
+    ? `${state.dbHealth.warmPingMs ?? s.database?.latencyMs ?? 0} ms warm · ${state.dbHealth.summary.passed}/${state.dbHealth.summary.totalChecks} checks`
+    : `${s.database?.latencyMs ?? 0} ms response`;
 
   const cards = [
     {
@@ -152,9 +168,10 @@ function renderServices() {
     },
     {
       title: 'Neon PostgreSQL DB',
-      online: s.database?.online,
-      val: s.database?.online ? 'Connected' : 'Error',
-      sub: s.database?.online ? `${s.database.latencyMs} ms response` : s.database?.error || 'Unreachable',
+      online: s.database?.online && !dbUnhealthy,
+      warn: dbDegraded,
+      val: !s.database?.online ? 'Error' : dbCheckStatus || 'Connected',
+      sub: s.database?.online ? dbSummarySub : s.database?.error || 'Unreachable',
     },
     {
       title: 'Restaurant API (:5000)',
@@ -171,17 +188,20 @@ function renderServices() {
   ];
 
   grid.innerHTML = cards
-    .map(
-      (c) => `
-    <div class="stat-card ${c.online ? 'ok-card' : 'err-card'}">
+    .map((c) => {
+      const cardCls = !c.online ? 'err-card' : c.warn ? 'warn-card' : 'ok-card';
+      const badgeCls = !c.online ? 'badge-red' : c.warn ? 'badge-orange' : 'badge-green';
+      const badgeLabel = !c.online ? 'DOWN' : c.warn ? 'WARN' : 'OK';
+      return `
+    <div class="stat-card ${cardCls}">
       <div class="stat-top">
         <span>${esc(c.title)}</span>
-        <span class="badge ${c.online ? 'badge-green' : 'badge-red'}">${c.online ? 'OK' : 'DOWN'}</span>
+        <span class="badge ${badgeCls}">${badgeLabel}</span>
       </div>
       <div class="stat-val">${esc(c.val)}</div>
       <div class="stat-sub">${esc(c.sub)}</div>
-    </div>`
-    )
+    </div>`;
+    })
     .join('');
 }
 
@@ -353,6 +373,151 @@ function renderStoresAndOwners() {
   }
 }
 
+function fmtDuration(seconds) {
+  const s = Number(seconds || 0);
+  if (s < 60) return `${s}s`;
+  const mins = Math.floor(s / 60);
+  if (mins < 60) return `${mins}m ${s % 60}s`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ${mins % 60}m`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ${hrs % 24}h`;
+}
+
+function renderDbHealthCheckup() {
+  const h = state.dbHealth;
+  const metaEl = document.getElementById('db-engine-meta');
+  const badgeEl = document.getElementById('db-overall-badge');
+  const telemetryEl = document.getElementById('db-telemetry-grid');
+  const summaryEl = document.getElementById('db-checks-summary');
+  const checksBody = document.getElementById('db-checks-body');
+  const tablesBody = document.getElementById('db-tables-body');
+
+  if (!h) {
+    metaEl.textContent = 'No health checkup data loaded yet.';
+    badgeEl.className = 'badge badge-orange';
+    badgeEl.textContent = 'Pending';
+    telemetryEl.innerHTML = '';
+    checksBody.innerHTML = '';
+    tablesBody.innerHTML = '';
+    return;
+  }
+
+  const srv = h.serverInfo || {};
+  const conn = h.connections || {};
+  const probe = h.writeProbe || {};
+  const sum = h.summary || {};
+
+  const statusBadgeMap = {
+    HEALTHY: 'badge-green',
+    DEGRADED: 'badge-orange',
+    UNHEALTHY: 'badge-red',
+  };
+  badgeEl.className = `badge ${statusBadgeMap[h.overallStatus] || 'badge-orange'}`;
+  badgeEl.textContent = `${h.overallStatus || 'UNKNOWN'} (${sum.passed ?? 0}/${sum.totalChecks ?? 0} passed)`;
+
+  const checkedTime = h.checkedAt ? new Date(h.checkedAt).toLocaleTimeString() : '—';
+  const uptimeStr = srv.uptimeSeconds != null ? fmtDuration(srv.uptimeSeconds) : '—';
+  metaEl.textContent = `${srv.pgVersionShort || 'PostgreSQL'} · DB "${srv.databaseName || 'neondb'}" (${srv.dbUser || 'user'}) · Uptime ${uptimeStr} · Checked ${checkedTime} (${h.totalCheckupMs ?? 0} ms)`;
+
+  summaryEl.textContent = `${sum.passed ?? 0} passed · ${sum.warnings ?? 0} warning(s) · ${sum.failed ?? 0} failed`;
+
+  const telemetryCards = [
+    {
+      label: 'Round-Trip Latency',
+      cls: h.warmPingMs < 600 ? 'ok-card' : 'warn-card',
+      badgeCls: h.warmPingMs < 600 ? 'badge-green' : 'badge-orange',
+      badge: h.warmPingMs < 600 ? 'FAST' : 'SLOW',
+      val: `${h.warmPingMs ?? h.latencyMs ?? 0} ms`,
+      sub: `Initial ping: ${h.initialPingMs ?? h.latencyMs ?? 0} ms · Total run: ${h.totalCheckupMs ?? 0} ms`,
+    },
+    {
+      label: 'Write & Rollback Probe',
+      cls: probe.ok ? 'ok-card' : 'err-card',
+      badgeCls: probe.ok ? 'badge-green' : 'badge-red',
+      badge: probe.ok ? 'PASS' : 'FAIL',
+      val: probe.ok ? 'Verified' : 'Failed',
+      sub: `${probe.durationMs ?? 0} ms · ${probe.detail || 'No probe detail'}`,
+    },
+    {
+      label: 'Database Storage',
+      cls: '',
+      badgeCls: 'badge-blue',
+      badge: srv.pgVersionShort || 'PG',
+      val: srv.sizePretty || '—',
+      sub: `${(h.tables || []).length} user tables · ${Object.values(h.counts || {}).reduce((a, b) => a + Number(b || 0), 0)} total rows`,
+    },
+    {
+      label: 'Connections & Locks',
+      cls: (conn.waitingLocks || 0) > 0 ? 'err-card' : 'ok-card',
+      badgeCls: (conn.waitingLocks || 0) > 0 ? 'badge-red' : 'badge-green',
+      badge: `${conn.waitingLocks ?? 0} LOCKS`,
+      val: `${conn.total ?? 0}/${conn.maxConnections ?? '?'}`,
+      sub: `${conn.active ?? 0} active · ${conn.idle ?? 0} idle · ${conn.utilizationPct ?? 0}% pool used`,
+    },
+  ];
+
+  telemetryEl.innerHTML = telemetryCards
+    .map(
+      (c) => `
+    <div class="stat-card ${c.cls}">
+      <div class="stat-top">
+        <span>${esc(c.label)}</span>
+        <span class="badge ${c.badgeCls}">${esc(c.badge)}</span>
+      </div>
+      <div class="stat-val">${esc(c.val)}</div>
+      <div class="stat-sub">${esc(c.sub)}</div>
+    </div>`
+    )
+    .join('');
+
+  const checks = h.checks || [];
+  if (checks.length === 0) {
+    checksBody.innerHTML = '<tr><td colspan="6" class="muted">No diagnostic checks returned.</td></tr>';
+  } else {
+    checksBody.innerHTML = checks
+      .map((ch) => {
+        const cls = ch.status === 'pass' ? 'badge-green' : ch.status === 'warn' ? 'badge-orange' : 'badge-red';
+        const fixBtn = ch.fixAction
+          ? `<button class="btn btn-sm btn-soft-orange" data-db-fix="${esc(ch.fixAction)}" type="button">${esc(ch.fixLabel || 'Auto-Fix')}</button>`
+          : '<span class="muted small">—</span>';
+        return `
+        <tr>
+          <td><span class="badge">${esc(ch.category)}</span></td>
+          <td><strong>${esc(ch.name)}</strong></td>
+          <td><span class="badge ${cls}">${esc(ch.status.toUpperCase())}</span></td>
+          <td><code>${esc(ch.metric)}</code></td>
+          <td class="small">${esc(ch.detail)}</td>
+          <td>${fixBtn}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+
+  const tables = h.tables || [];
+  if (tables.length === 0) {
+    tablesBody.innerHTML = '<tr><td colspan="7" class="muted">No pg_stat_user_tables rows returned.</td></tr>';
+  } else {
+    tablesBody.innerHTML = tables
+      .map((t) => {
+        const deadBadge = t.deadTuples > 100 && t.deadRatioPct > 25 ? 'badge-orange' : 'badge-green';
+        const analyzed = t.lastAutoAnalyze || t.lastAnalyze;
+        const analyzedText = analyzed ? new Date(analyzed).toLocaleString() : 'Never yet';
+        return `
+        <tr>
+          <td><code>${esc(t.tableName)}</code></td>
+          <td><strong>${t.liveRows}</strong></td>
+          <td>${t.deadTuples}</td>
+          <td><span class="badge ${deadBadge}">${t.deadRatioPct}%</span></td>
+          <td>${esc(t.totalPretty)}</td>
+          <td>${esc(t.indexPretty)}</td>
+          <td class="small muted">${esc(analyzedText)}</td>
+        </tr>`;
+      })
+      .join('');
+  }
+}
+
 function renderDbCounts() {
   const counts = state.dbHealth?.counts;
   const grid = document.getElementById('db-counts-grid');
@@ -415,6 +580,7 @@ async function refreshAll() {
     renderKPIs();
     renderOverviewStoresTable();
     renderStoresAndOwners();
+    renderDbHealthCheckup();
     renderDbCounts();
   } catch (err) {
     showToast(err.message, true);
@@ -659,7 +825,49 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // DB Controls & SQL Inspector
+  // DB Controls, Live Checkup & SQL Inspector
+  document.getElementById('btn-run-checkup').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-run-checkup');
+    btn.disabled = true;
+    btn.textContent = 'Running...';
+    try {
+      const healthRes = await api('/api/superadmin/db/health');
+      state.dbHealth = healthRes.data;
+      renderDbHealthCheckup();
+      renderDbCounts();
+      renderServices();
+      showToast(
+        `DB Checkup: ${healthRes.data.overallStatus} (${healthRes.data.summary?.passed}/${healthRes.data.summary?.totalChecks} passed)`
+      );
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '↻ Run Live Checkup';
+    }
+  });
+
+  document.getElementById('db-checks-body').addEventListener('click', async (e) => {
+    const fixBtn = e.target.closest('[data-db-fix]');
+    if (!fixBtn) return;
+    const action = fixBtn.dataset.dbFix;
+    fixBtn.disabled = true;
+    try {
+      if (action === 'seed_defaults') {
+        await api('/api/superadmin/db/seed-defaults', { method: 'POST' });
+        showToast('Flagship default store & orphan rows synced');
+      } else if (action === 'reset_tables') {
+        const res = await api('/api/superadmin/controls/tables/reset', { method: 'PATCH', body: '{}' });
+        showToast(res.message);
+      }
+      await refreshAll();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      fixBtn.disabled = false;
+    }
+  });
+
   document.getElementById('btn-seed-defaults').addEventListener('click', async () => {
     try {
       await api('/api/superadmin/db/seed-defaults', { method: 'POST' });
