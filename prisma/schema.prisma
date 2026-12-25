@@ -1,0 +1,129 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Store {
+  id         String     @id @default(cuid())
+  name       String
+  slug       String     @unique
+  address    String?
+  phone      String?
+  plan       String     @default("standard")
+  isActive   Boolean    @default(true)
+  isDefault  Boolean    @default(false)
+  admins     Admin[]
+  categories Category[]
+  menuItems  MenuItem[]
+  tables     Table[]
+  orders     Order[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@map("stores")
+}
+
+model Admin {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  password  String
+  role      String   @default("admin")
+  storeId   String?
+  store     Store?   @relation(fields: [storeId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("admins")
+}
+
+model Category {
+  id          String     @id @default(cuid())
+  storeId     String?
+  store       Store?     @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  image       String?
+  order       Int        @default(0)
+  isActive    Boolean    @default(true)
+  menuItems   MenuItem[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([storeId, name])
+  @@map("categories")
+}
+
+model MenuItem {
+  id           String      @id @default(cuid())
+  storeId      String?
+  store        Store?      @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  price        Float
+  categoryId   String
+  category     Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  isVeg        Boolean     @default(true)
+  isBestseller Boolean     @default(false)
+  inStock      Boolean     @default(true)
+  image        String?
+  orderItems   OrderItem[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@map("menu_items")
+}
+
+model Table {
+  id        String   @id @default(cuid())
+  storeId   String?
+  store     Store?   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  tableNo   Int
+  capacity  Int      @default(4)
+  qrCodeUrl String?
+  status    String   @default("available")
+  orders    Order[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([storeId, tableNo])
+  @@map("tables")
+}
+
+model Order {
+  id            String      @id @default(cuid())
+  storeId       String?
+  store         Store?      @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  orderNumber   String      @unique
+  tableId       String
+  table         Table       @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  totalAmount   Float
+  status        String      @default("received")
+  paymentStatus String      @default("pending")
+  paymentMethod String      @default("unpaid")
+  items         OrderItem[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id         String    @id @default(cuid())
+  orderId    String
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId String?
+  menuItem   MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  name       String
+  price      Float
+  quantity   Int       @default(1)
+  notes      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@map("order_items")
+}

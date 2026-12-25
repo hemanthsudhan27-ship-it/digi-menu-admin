@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DigiMenu Super Admin — Enterprise Console</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth Gate -->
+  <div id="auth-screen" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="brand-badge">☕</div>
+      <h1>DigiMenu Super Admin</h1>
+      <p class="muted">Enterprise Control Center &amp; Store Owner Management</p>
+
+      <div class="auth-tabs">
+        <button id="tab-devkey" class="tab-btn active" type="button">Developer Key</button>
+        <button id="tab-login" class="tab-btn" type="button">SuperAdmin Login</button>
+      </div>
+
+      <div id="auth-error" class="alert alert-error hidden"></div>
+
+      <!-- Developer Master Key Form -->
+      <form id="devkey-form" class="stack">
+        <label class="field">
+          <span>Developer Master Key</span>
+          <div class="input-with-action">
+            <input id="devkey-input" type="password" placeholder="Enter your SUPERADMIN_DEV_KEY" required />
+            <button id="toggle-devkey-vis" class="eye-btn" type="button" title="Show/Hide key">Show</button>
+          </div>
+        </label>
+        <button class="btn btn-primary btn-lg" type="submit">Unlock Console →</button>
+      </form>
+
+      <!-- SuperAdmin Email/Pass Login Form -->
+      <form id="login-form" class="stack hidden">
+        <label class="field">
+          <span>SuperAdmin Email</span>
+          <input id="login-email" type="email" placeholder="superadmin@digimenu.com" required />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="login-password" type="password" placeholder="Enter password" required />
+        </label>
+        <button class="btn btn-primary btn-lg" type="submit">Sign In →</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Console Shell -->
+  <div id="app-shell" class="layout hidden">
+    <!-- Left Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-row">
+          <div class="brand-icon">☕</div>
+          <div>
+            <div class="brand-name">DigiMenu</div>
+            <div class="brand-tag">Super Admin</div>
+          </div>
+        </div>
+        <div id="identity-pill" class="identity-pill">Developer Access</div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-group-label">Navigation</div>
+        <button class="nav-item active" data-view="overview" type="button">
+          <span class="nav-ico">📊</span>
+          <span>Overview &amp; Health</span>
+        </button>
+        <button class="nav-item" data-view="assign" type="button">
+          <span class="nav-ico">➕</span>
+          <span>Assign Store Owner</span>
+        </button>
+        <button class="nav-item" data-view="stores" type="button">
+          <span class="nav-ico">🏪</span>
+          <span>Stores &amp; Accounts</span>
+        </button>
+        <button class="nav-item" data-view="database" type="button">
+          <span class="nav-ico">🗄️</span>
+          <span>Database &amp; Tools</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="quick-links-box">
+          <div class="nav-group-label">Quick Portals</div>
+          <a href="http://localhost:3000" target="_blank" rel="noreferrer" class="ext-link">Customer Portal (:3000) ↗</a>
+          <a href="http://localhost:3000/admin/login" target="_blank" rel="noreferrer" class="ext-link">Store Owner Login ↗</a>
+        </div>
+        <button id="logout-btn" class="btn btn-outline-danger btn-full" type="button">Lock Console</button>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-wrap">
+      <!-- Top Header Bar -->
+      <header class="header">
+        <div>
+          <h1 id="page-title" class="page-title">Overview &amp; Enterprise Health</h1>
+          <p id="page-subtitle" class="muted">Monitor services, stores, and live activity across your enterprise.</p>
+        </div>
+        <div class="header-actions">
+          <button id="quick-assign-btn" class="btn btn-primary" type="button">+ New Store Owner</button>
+          <button id="refresh-all-btn" class="btn btn-outline" type="button">↻ Refresh</button>
+        </div>
+      </header>
+
+      <!-- Mobile Navigation Tabs -->
+      <div class="mobile-nav">
+        <button class="nav-item active" data-view="overview" type="button">📊 Overview</button>
+        <button class="nav-item" data-view="assign" type="button">➕ Assign Owner</button>
+        <button class="nav-item" data-view="stores" type="button">🏪 Stores</button>
+        <button class="nav-item" data-view="database" type="button">🗄️ Database</button>
+      </div>
+
+      <main class="content">
+        <!-- VIEW 1: OVERVIEW -->
+        <section id="view-overview" class="view">
+          <!-- System Health Strip -->
+          <div class="section-top">
+            <h2>Live Service Health</h2>
+            <span id="overall-health-pill" class="badge badge-green">Checking services...</span>
+          </div>
+          <div id="services-grid" class="grid-4"></div>
+
+          <!-- Enterprise KPIs -->
+          <div class="section-top mt-24">
+            <h2>Enterprise Summary</h2>
+          </div>
+          <div id="kpi-grid" class="grid-4"></div>
+
+          <!-- Per-Store Health Table -->
+          <div class="card mt-24">
+            <div class="card-header">
+              <div>
+                <h3>All Stores Overview</h3>
+                <p class="muted small">Quickly check store health, active orders, revenue, or pause a store.</p>
+              </div>
+              <button id="overview-add-btn" class="btn btn-sm btn-soft-orange" type="button">+ Add Store &amp; Owner</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Store Name</th>
+                    <th>URL Slug</th>
+                    <th>Plan</th>
+                    <th>Status</th>
+                    <th>Owners</th>
+                    <th>Menu</th>
+                    <th>Tables</th>
+                    <th>Active Orders</th>
+                    <th>Revenue</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="overview-stores-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: ASSIGN NEW STORE OWNER -->
+        <section id="view-assign" class="view hidden">
+          <div class="assign-layout">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Assign New Store Owner</h3>
+                  <p class="muted small">New owners automatically receive the full Store Admin Dashboard (Menu, Orders, Billing, QR Codes).</p>
+                </div>
+                <span class="badge badge-orange">Auto-Provisioned</span>
+              </div>
+
+              <form id="assign-owner-form" class="stack mt-16">
+                <div class="step-label">1. Owner Account Details</div>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Full Name *</span>
+                    <input id="owner-name" type="text" placeholder="e.g. Rahul Sharma" required />
+                  </label>
+                  <label class="field">
+                    <span>Email Address *</span>
+                    <input id="owner-email" type="email" placeholder="rahul@cafe.com" required />
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <label class="field">
+                    <span>Temporary Password *</span>
+                    <input id="owner-password" type="password" placeholder="Min 6 characters" required />
+                  </label>
+                  <label class="field">
+                    <span>Account Role</span>
+                    <select id="owner-role">
+                      <option value="admin">Store Owner (Full Store Admin)</option>
+                      <option value="staff">Store Staff (Kitchen / Cashier)</option>
+                      <option value="superadmin">Super Admin (Developer Access)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div id="store-assignment-box" class="soft-panel">
+                  <div class="step-label">2. Store Assignment</div>
+                  <label class="field mt-8">
+                    <span>Choose Assignment Mode</span>
+                    <select id="store-assign-mode">
+                      <option value="new">Create &amp; Provision a Brand-New Store (Recommended)</option>
+                      <option value="existing">Assign to an Existing Store</option>
+                    </select>
+                  </label>
+
+                  <div id="new-store-fields" class="stack mt-12">
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>Store Name *</span>
+                        <input id="new-store-name" type="text" placeholder="e.g. Downtown Roasters" />
+                      </label>
+                      <label class="field">
+                        <span>Custom URL Slug (Auto-generated)</span>
+                        <input id="new-store-slug" type="text" placeholder="downtown-roasters" />
+                      </label>
+                    </div>
+                    <div class="grid-2">
+                      <label class="field">
+                        <span>Subscription Plan</span>
+                        <select id="new-store-plan">
+                          <option value="standard">Standard</option>
+                          <option value="pro">Pro</option>
+                          <option value="enterprise">Enterprise</option>
+                        </select>
+                      </label>
+                      <label class="field">
+                        <span>Initial Tables to Create</span>
+                        <input id="new-store-tables" type="number" min="0" max="50" value="4" />
+                      </label>
+                    </div>
+                    <div class="preview-strip">
+                      <span>Customer QR Menu Preview:</span>
+                      <code id="slug-preview-url">http://localhost:3000/s/new-store/1</code>
+                    </div>
+                  </div>
+
+                  <div id="existing-store-fields" class="mt-12 hidden">
+                    <label class="field">
+                      <span>Select Existing Store</span>
+                      <select id="existing-store-select"></select>
+                    </label>
+                  </div>
+                </div>
+
+                <button id="assign-submit-btn" class="btn btn-primary btn-lg" type="submit">
+                  ✓ Create Owner &amp; Provision Store
+                </button>
+              </form>
+
+              <div id="provision-result" class="alert alert-success hidden mt-16"></div>
+            </div>
+
+            <!-- Helpful Guide Card -->
+            <div class="card info-card">
+              <h3>What the New Owner Gets</h3>
+              <ul class="feature-list">
+                <li><strong>Store Admin Dashboard</strong> — Live stats, daily revenue &amp; recent orders</li>
+                <li><strong>Menu Management</strong> — 6 ready categories (`Beverages`, `Starters`, `Main Course`, `Desserts`, `Snacks`, `Specials`) + Add/Edit/Stock toggles</li>
+                <li><strong>Live Orders Kanban</strong> — Instant Socket.io notifications isolated to their store</li>
+                <li><strong>Billing &amp; Checkout</strong> — 5% GST calculation, Cash/UPI/Card &amp; receipt printing</li>
+                <li><strong>Tables &amp; QR Codes</strong> — Pre-created tables with store-specific QR standees</li>
+              </ul>
+              <div class="tip-box">
+                <strong>Owner Sign-In Link:</strong>
+                <div class="mt-4"><code>http://localhost:3000/admin/login</code></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: STORES & ACCOUNTS DIRECTORY -->
+        <section id="view-stores" class="view hidden">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Enterprise Stores</h3>
+                <p class="muted small">Search, open customer menu, suspend/activate, or remove non-flagship stores.</p>
+              </div>
+              <div class="filter-bar">
+                <input id="store-search" type="search" placeholder="Search stores..." class="search-input" />
+                <span id="stores-count-badge" class="badge badge-orange">0 stores</span>
+              </div>
+            </div>
+            <div id="stores-list" class="stores-grid mt-12"></div>
+          </div>
+
+          <div class="card mt-24">
+            <div class="card-header">
+              <div>
+                <h3>All Accounts (Store Owners, Staff &amp; SuperAdmins)</h3>
+                <p class="muted small">Manage login credentials and store assignments.</p>
+              </div>
+              <div class="filter-bar">
+                <input id="owner-search" type="search" placeholder="Search name or email..." class="search-input" />
+                <span id="owners-count-badge" class="badge">0 accounts</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Assigned Store</th>
+                    <th>Store Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="owners-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: DATABASE & DEVELOPER TOOLS -->
+        <section id="view-database" class="view hidden">
+          <div class="grid-2-uneven">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Database Health &amp; Quick Controls</h3>
+                  <p class="muted small">Safe maintenance tools for Neon PostgreSQL.</p>
+                </div>
+              </div>
+
+              <div id="db-counts-grid" class="counts-grid mb-16"></div>
+
+              <div class="stack">
+                <div class="control-row">
+                  <div>
+                    <strong>Sync Default Flagship Store</strong>
+                    <p class="muted small">Ensures flagship store exists and links orphaned records.</p>
+                  </div>
+                  <button id="btn-seed-defaults" class="btn btn-outline" type="button">Run Sync</button>
+                </div>
+
+                <div class="control-row">
+                  <div>
+                    <strong>Reset All Tables to Available</strong>
+                    <p class="muted small">Clears occupied status across all stores.</p>
+                  </div>
+                  <button id="btn-reset-tables" class="btn btn-outline" type="button">Reset Tables</button>
+                </div>
+
+                <div class="control-row">
+                  <div>
+                    <strong>Mark All Menu Items In-Stock</strong>
+                    <p class="muted small">Bulk restore stock across every store.</p>
+                  </div>
+                  <button id="btn-bulk-instock" class="btn btn-outline" type="button">Restore Stock</button>
+                </div>
+
+                <div class="control-row">
+                  <div>
+                    <strong>Download Full JSON Backup</strong>
+                    <p class="muted small">Exports stores, accounts, menus, tables, and orders.</p>
+                  </div>
+                  <button id="btn-dump-db" class="btn btn-primary" type="button">Export JSON</button>
+                </div>
+
+                <div class="control-row danger-row">
+                  <div>
+                    <strong>Clear All Test Orders</strong>
+                    <p class="muted small">Deletes all orders and resets tables to available.</p>
+                  </div>
+                  <button id="btn-reset-orders" class="btn btn-outline-danger" type="button">Reset Orders</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Read-Only SQL Inspector</h3>
+                  <p class="muted small">Run safe <code>SELECT</code> queries directly against Neon DB.</p>
+                </div>
+              </div>
+              <div class="preset-row">
+                <button class="preset-btn" data-sql="SELECT id, name, slug, plan, &quot;isActive&quot;, &quot;isDefault&quot; FROM stores ORDER BY &quot;createdAt&quot; DESC" type="button">Stores</button>
+                <button class="preset-btn" data-sql="SELECT id, name, email, role, &quot;storeId&quot; FROM admins ORDER BY &quot;createdAt&quot; DESC" type="button">Owners &amp; Admins</button>
+                <button class="preset-btn" data-sql="SELECT id, name, price, &quot;inStock&quot;, &quot;storeId&quot; FROM menu_items ORDER BY &quot;createdAt&quot; DESC LIMIT 20" type="button">Menu Items</button>
+                <button class="preset-btn" data-sql="SELECT id, &quot;orderNumber&quot;, status, &quot;paymentStatus&quot;, &quot;totalAmount&quot;, &quot;storeId&quot; FROM orders ORDER BY &quot;createdAt&quot; DESC LIMIT 20" type="button">Recent Orders</button>
+              </div>
+              <form id="sql-form" class="stack mt-12">
+                <textarea id="sql-input" rows="3" class="sql-box">SELECT id, name, slug, plan, "isActive" FROM stores ORDER BY "createdAt" DESC</textarea>
+                <div class="flex-end">
+                  <button class="btn btn-primary" type="submit">Run SELECT Query</button>
+                </div>
+              </form>
+              <div id="sql-result" class="sql-result mt-12">
+                <span class="muted">Click a preset above or run a <code>SELECT</code> query to inspect live rows.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

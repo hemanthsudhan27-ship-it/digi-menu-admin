@@ -1,0 +1,26 @@
+{
+  "name": "digi-menu-superadmin",
+  "version": "1.0.0",
+  "description": "Developer & Super Admin Control Plane for DigiMenu (DB, Restaurant Owners, Global Controls — No UI)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "cli": "node src/cli.js",
+    "prisma:generate": "npx prisma generate",
+    "db:health": "node src/cli.js status"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "prisma": "^6.19.3"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
