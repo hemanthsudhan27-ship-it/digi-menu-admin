@@ -77,6 +77,10 @@
           <span class="nav-ico">🏪</span>
           <span>Stores &amp; Accounts</span>
         </button>
+        <button class="nav-item" data-view="financials" type="button">
+          <span class="nav-ico">💹</span>
+          <span>Financials</span>
+        </button>
         <button class="nav-item" data-view="database" type="button">
           <span class="nav-ico">🗄️</span>
           <span>Database &amp; Tools</span>
@@ -112,6 +116,7 @@
         <button class="nav-item active" data-view="overview" type="button">📊 Overview</button>
         <button class="nav-item" data-view="assign" type="button">➕ Assign Owner</button>
         <button class="nav-item" data-view="stores" type="button">🏪 Stores</button>
+        <button class="nav-item" data-view="financials" type="button">💹 Financials</button>
         <button class="nav-item" data-view="database" type="button">🗄️ Database</button>
       </div>
 
@@ -321,7 +326,146 @@
           </div>
         </section>
 
-        <!-- VIEW 4: DATABASE & DEVELOPER TOOLS -->
+        <!-- VIEW 4: ENTERPRISE FINANCIALS -->
+        <section id="view-financials" class="view hidden">
+          <div class="card db-health-banner mb-20">
+            <div class="card-header">
+              <div>
+                <h3>Enterprise Financial Reports</h3>
+                <p id="fin-period-meta" class="muted small">Daily, weekly, and monthly revenue, GST tax, store rankings &amp; item health.</p>
+              </div>
+              <div class="filter-bar">
+                <div class="period-pills" id="fin-period-pills">
+                  <button class="period-btn" data-fin-period="daily" type="button">Daily</button>
+                  <button class="period-btn" data-fin-period="weekly" type="button">Weekly</button>
+                  <button class="period-btn active" data-fin-period="monthly" type="button">Monthly</button>
+                  <button class="period-btn" data-fin-period="all" type="button">All Time</button>
+                </div>
+                <select id="fin-store-filter" class="fin-select">
+                  <option value="all">All Enterprise Stores</option>
+                </select>
+                <button id="btn-fin-refresh" class="btn btn-outline" type="button">↻ Refresh</button>
+                <button id="btn-fin-export" class="btn btn-primary" type="button">Export CSV</button>
+              </div>
+            </div>
+
+            <div id="fin-kpi-grid" class="grid-4 mt-16"></div>
+          </div>
+
+          <div class="grid-2-uneven mb-20">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Revenue &amp; Orders Trend</h3>
+                  <p id="fin-trend-sub" class="muted small">Breakdown across selected timeframe.</p>
+                </div>
+              </div>
+              <div id="fin-trend-list" class="bar-list mt-16"></div>
+              <button id="btn-fin-trend-toggle" class="trend-toggle-btn hidden" type="button" aria-expanded="false"></button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Payment Methods &amp; Order Status</h3>
+                  <p class="muted small">Cash, UPI, Card &amp; workflow distribution.</p>
+                </div>
+              </div>
+              <div id="fin-payments-box" class="stack mt-16"></div>
+              <div id="fin-status-grid" class="counts-grid mt-16"></div>
+            </div>
+          </div>
+
+          <div class="card mb-20">
+            <div class="card-header">
+              <div>
+                <h3>Category Sales Contribution</h3>
+                <p class="muted small">Revenue &amp; units sold across menu categories.</p>
+              </div>
+            </div>
+            <div id="fin-categories-grid" class="stores-grid mt-12"></div>
+          </div>
+
+          <div class="card mb-20">
+            <div class="card-header">
+              <div>
+                <h3>Per-Store Financial Comparison</h3>
+                <p class="muted small">Compare revenue, GST, average order value, pending tabs &amp; top seller per cafe.</p>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Store</th>
+                    <th>Status</th>
+                    <th>Orders</th>
+                    <th>Paid Revenue</th>
+                    <th>GST (5%)</th>
+                    <th>Grand Total</th>
+                    <th>Pending</th>
+                    <th>Avg Order</th>
+                    <th>Top Item</th>
+                  </tr>
+                </thead>
+                <tbody id="fin-stores-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2-uneven">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Top Performing Items</h3>
+                  <p class="muted small">Best sellers driving enterprise revenue.</p>
+                </div>
+                <span id="fin-top-badge" class="badge badge-green">0 items</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Item</th>
+                      <th>Category</th>
+                      <th>Sold</th>
+                      <th>Revenue</th>
+                      <th>Share</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fin-top-items-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h3>Items Needing Review</h3>
+                  <p class="muted small">Zero-sales, slow-moving, or out-of-stock dishes.</p>
+                </div>
+                <span id="fin-review-badge" class="badge badge-orange">0 flagged</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Category</th>
+                      <th>Sold</th>
+                      <th>Stock</th>
+                      <th>Review Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody id="fin-review-items-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: DATABASE & DEVELOPER TOOLS -->
         <section id="view-database" class="view hidden">
           <!-- LIVE DATABASE HEALTH CHECKUP -->
           <div class="card db-health-banner mb-20">

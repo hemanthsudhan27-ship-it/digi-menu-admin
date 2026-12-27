@@ -13,6 +13,10 @@ const VIEW_META = {
     title: 'Stores & Accounts Directory',
     subtitle: 'Search, manage, suspend/activate stores, and update owner credentials.',
   },
+  financials: {
+    title: 'Enterprise Financials',
+    subtitle: 'Daily, weekly, and monthly revenue, GST tax, store rankings & item performance.',
+  },
   database: {
     title: 'Database & Developer Tools',
     subtitle: 'Inspect Neon PostgreSQL counts, export JSON snapshots, or run SELECT queries.',
@@ -26,6 +30,10 @@ const state = {
   services: null,
   overview: null,
   dbHealth: null,
+  financials: null,
+  finPeriod: 'monthly',
+  finStoreId: 'all',
+  finTrendExpanded: false,
   storeSearch: '',
   ownerSearch: '',
 };
@@ -536,6 +544,245 @@ function renderDbCounts() {
     .join('');
 }
 
+function renderFinancials() {
+  const rep = state.financials;
+  const kpiGrid = document.getElementById('fin-kpi-grid');
+  const trendList = document.getElementById('fin-trend-list');
+  const payBox = document.getElementById('fin-payments-box');
+  const statusGrid = document.getElementById('fin-status-grid');
+  const catGrid = document.getElementById('fin-categories-grid');
+  const storesBody = document.getElementById('fin-stores-body');
+  const topBody = document.getElementById('fin-top-items-body');
+  const reviewBody = document.getElementById('fin-review-items-body');
+
+  if (!rep) {
+    kpiGrid.innerHTML = '';
+    trendList.innerHTML = '';
+    payBox.innerHTML = '';
+    statusGrid.innerHTML = '';
+    catGrid.innerHTML = '';
+    storesBody.innerHTML = '';
+    topBody.innerHTML = '';
+    reviewBody.innerHTML = '';
+    return;
+  }
+
+  const s = rep.summary || {};
+  const storeSel = document.getElementById('fin-store-filter');
+  const availableStores = rep.availableStores || [];
+  storeSel.innerHTML = [
+    '<option value="all">All Enterprise Stores</option>',
+    ...availableStores.map(
+      (st) => `<option value="${esc(st.id)}">${esc(st.name)} (/${esc(st.slug)})</option>`
+    ),
+  ].join('');
+  storeSel.value = state.finStoreId;
+
+  const storeLabel =
+    state.finStoreId === 'all'
+      ? `All ${availableStores.length} Store(s)`
+      : availableStores.find((x) => x.id === state.finStoreId)?.name || 'Selected Store';
+
+  document.getElementById('fin-period-meta').textContent = `${rep.periodLabel} · Scope: ${storeLabel} · Peak: ${s.peakHourLabel || '—'}`;
+  document.getElementById('fin-trend-sub').textContent = `${rep.periodLabel} · Gross Order Value: ${fmtMoney(s.grossSubtotal)}`;
+
+  const growthBadge =
+    s.revenueGrowthPct == null
+      ? { text: rep.period.toUpperCase(), cls: 'badge-blue' }
+      : {
+          text: `${s.revenueGrowthPct > 0 ? '+' : ''}${s.revenueGrowthPct}% vs prev`,
+          cls: s.revenueGrowthPct >= 0 ? 'badge-green' : 'badge-red',
+        };
+
+  kpiGrid.innerHTML = [
+    {
+      label: 'Paid Revenue (incl. 5% GST)',
+      cls: 'ok-card',
+      badge: growthBadge.text,
+      badgeCls: growthBadge.cls,
+      val: fmtMoney(s.paidGrandTotal),
+      sub: `Net ${fmtMoney(s.paidSubtotal)} + GST ${fmtMoney(s.paidGst)}`,
+    },
+    {
+      label: 'Orders & Conversion',
+      cls: '',
+      badge: `${s.paidOrders} PAID`,
+      badgeCls: 'badge-blue',
+      val: s.validOrders ?? 0,
+      sub: `${s.unpaidOrders ?? 0} unpaid · ${s.cancelledOrders ?? 0} cancelled`,
+    },
+    {
+      label: 'Average Order Value',
+      cls: '',
+      badge: 'AOV',
+      badgeCls: 'badge-orange',
+      val: fmtMoney(s.averageOrderValue),
+      sub: `Peak hour: ${s.peakHourLabel || '—'}`,
+    },
+    {
+      label: 'Pending Receivables',
+      cls: (s.pendingGrandTotal || 0) > 0 ? 'warn-card' : 'ok-card',
+      badge: `${s.unpaidOrders ?? 0} OPEN`,
+      badgeCls: (s.unpaidOrders || 0) > 0 ? 'badge-orange' : 'badge-green',
+      val: fmtMoney(s.pendingGrandTotal),
+      sub: `Cancelled value: ${fmtMoney(s.cancelledAmount)}`,
+    },
+  ]
+    .map(
+      (c) => `
+    <div class="stat-card ${c.cls}">
+      <div class="stat-top">
+        <span>${esc(c.label)}</span>
+        <span class="badge ${c.badgeCls}">${esc(c.badge)}</span>
+      </div>
+      <div class="stat-val">${esc(c.val)}</div>
+      <div class="stat-sub">${esc(c.sub)}</div>
+    </div>`
+    )
+    .join('');
+
+  const orderedTrend = [...(rep.trend || [])].reverse();
+  const visibleTrend =
+    state.finTrendExpanded || orderedTrend.length <= 5
+      ? orderedTrend
+      : orderedTrend.slice(0, 5);
+  const maxTrend = Math.max(1, ...orderedTrend.map((b) => b.grossSubtotal || b.paidRevenue || 0));
+  trendList.innerHTML =
+    orderedTrend.length === 0
+      ? '<p class="muted">No orders recorded in this period.</p>'
+      : visibleTrend
+          .map((b) => {
+            const pct = Math.max(Math.round(((b.grossSubtotal || 0) / maxTrend) * 100), b.orders > 0 ? 4 : 0);
+            return `
+            <div class="bar-row">
+              <span class="muted small">${esc(b.label)}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+              <span><strong>${fmtMoney(b.paidRevenue)}</strong> <span class="muted small">(${b.orders})</span></span>
+            </div>`;
+          })
+          .join('');
+
+  const trendToggleBtn = document.getElementById('btn-fin-trend-toggle');
+  if (trendToggleBtn) {
+    if (orderedTrend.length > 5) {
+      trendToggleBtn.classList.remove('hidden');
+      trendToggleBtn.setAttribute('aria-expanded', String(state.finTrendExpanded));
+      trendToggleBtn.textContent = state.finTrendExpanded
+        ? 'Show top 5 recent ▴'
+        : `Show remaining ${orderedTrend.length - 5} entries (${orderedTrend.length} total) ▾`;
+    } else {
+      trendToggleBtn.classList.add('hidden');
+    }
+  }
+
+  payBox.innerHTML = (rep.paymentMethods || [])
+    .map(
+      (pm) => `
+    <div class="pay-box">
+      <div class="pay-box-top">
+        <span style="text-transform:uppercase;">${esc(pm.method)} (${pm.count})</span>
+        <span style="color:var(--orange-dark);">${fmtMoney(pm.grandTotal)}</span>
+      </div>
+      <div class="mini-progress"><div class="mini-progress-fill" style="width:${pm.sharePct}%"></div></div>
+      <p class="muted small">${pm.sharePct}% share · Net ${fmtMoney(pm.subtotal)} + GST ${fmtMoney(pm.gst)}</p>
+    </div>`
+    )
+    .join('');
+
+  statusGrid.innerHTML = (rep.orderStatuses || [])
+    .map(
+      (st) => `
+    <div class="count-pill">
+      <strong>${st.count}</strong>
+      <span class="muted small" style="text-transform:capitalize;">${esc(st.status)}</span>
+    </div>`
+    )
+    .join('');
+
+  const cats = rep.categories || [];
+  catGrid.innerHTML =
+    cats.length === 0
+      ? '<p class="muted">No category sales in this period.</p>'
+      : cats
+          .map(
+            (c) => `
+        <div class="pay-box">
+          <div class="pay-box-top">
+            <span>${esc(c.category)}</span>
+            <span style="color:var(--orange-dark);">${fmtMoney(c.revenue)}</span>
+          </div>
+          <div class="mini-progress"><div class="mini-progress-fill" style="width:${c.sharePct}%"></div></div>
+          <p class="muted small">${c.unitsSold} unit(s) sold · ${c.sharePct}% share</p>
+        </div>`
+          )
+          .join('');
+
+  const sb = rep.storeBreakdown || [];
+  storesBody.innerHTML =
+    sb.length === 0
+      ? '<tr><td colspan="9" class="muted">No store financial records found.</td></tr>'
+      : sb
+          .map(
+            (st) => `
+        <tr>
+          <td><strong>${esc(st.name)}</strong> <span class="muted small">(/${esc(st.slug)})</span></td>
+          <td><span class="badge ${st.isActive ? 'badge-green' : 'badge-red'}">${st.isActive ? 'Active' : 'Suspended'}</span></td>
+          <td>${st.ordersCount} (${st.paidOrdersCount} paid)</td>
+          <td><strong>${fmtMoney(st.paidRevenue)}</strong></td>
+          <td>${fmtMoney(st.gstCollected)}</td>
+          <td><strong style="color:var(--orange-dark);">${fmtMoney(st.paidGrandTotal)}</strong></td>
+          <td>${fmtMoney(st.pendingCollection)}</td>
+          <td>${fmtMoney(st.avgOrderValue)}</td>
+          <td class="small">${esc(st.topItem || '—')}</td>
+        </tr>`
+          )
+          .join('');
+
+  const topItems = rep.topPerformers || [];
+  document.getElementById('fin-top-badge').textContent = `${topItems.length} item(s)`;
+  topBody.innerHTML =
+    topItems.length === 0
+      ? '<tr><td colspan="6" class="muted">No item sales yet in this period.</td></tr>'
+      : topItems
+          .map(
+            (it, idx) => `
+        <tr>
+          <td><span class="badge ${idx === 0 ? 'badge-orange' : 'badge-green'}">#${idx + 1}</span></td>
+          <td><strong>${esc(it.name)}</strong>${it.storeName ? `<div class="muted small">${esc(it.storeName)}</div>` : ''}</td>
+          <td>${esc(it.category)}</td>
+          <td><strong>${it.unitsSold}</strong></td>
+          <td><strong>${fmtMoney(it.revenue)}</strong></td>
+          <td><span class="badge badge-green">${it.revenueSharePct}%</span></td>
+        </tr>`
+          )
+          .join('');
+
+  const reviewItems = rep.needsReview || [];
+  document.getElementById('fin-review-badge').textContent = `${reviewItems.length} flagged`;
+  reviewBody.innerHTML =
+    reviewItems.length === 0
+      ? '<tr><td colspan="5" class="muted">All menu items are selling well and in stock.</td></tr>'
+      : reviewItems
+          .map(
+            (it) => `
+        <tr>
+          <td><strong>${esc(it.name)}</strong>${it.storeName ? `<div class="muted small">${esc(it.storeName)}</div>` : ''}</td>
+          <td>${esc(it.category)}</td>
+          <td>${it.unitsSold}</td>
+          <td><span class="badge ${it.inStock ? 'badge-green' : 'badge-red'}">${it.inStock ? 'In Stock' : 'Out'}</span></td>
+          <td class="small">${esc(it.reviewReason)}</td>
+        </tr>`
+          )
+          .join('');
+}
+
+async function loadFinancials() {
+  const qs = new URLSearchParams({ period: state.finPeriod, storeId: state.finStoreId });
+  const res = await api(`/api/superadmin/db/financials?${qs.toString()}`);
+  state.financials = res.data;
+  renderFinancials();
+}
+
 function renderSqlTable(rows) {
   if (!Array.isArray(rows) || rows.length === 0) {
     return '<span class="muted">Query returned 0 rows.</span>';
@@ -563,23 +810,26 @@ function renderSqlTable(rows) {
 
 async function refreshAll() {
   try {
-    const [servicesRes, overviewRes, storesRes, ownersRes, healthRes] = await Promise.all([
+    const [servicesRes, overviewRes, storesRes, ownersRes, healthRes, finRes] = await Promise.all([
       api('/api/superadmin/controls/services'),
       api('/api/superadmin/db/overview'),
       api('/api/superadmin/stores'),
       api('/api/superadmin/owners'),
       api('/api/superadmin/db/health'),
+      api(`/api/superadmin/db/financials?period=${encodeURIComponent(state.finPeriod)}&storeId=${encodeURIComponent(state.finStoreId)}`),
     ]);
     state.services = servicesRes.data;
     state.overview = overviewRes.data;
     state.stores = storesRes.data;
     state.owners = ownersRes.data;
     state.dbHealth = healthRes.data;
+    state.financials = finRes.data;
 
     renderServices();
     renderKPIs();
     renderOverviewStoresTable();
     renderStoresAndOwners();
+    renderFinancials();
     renderDbHealthCheckup();
     renderDbCounts();
   } catch (err) {
@@ -823,6 +1073,101 @@ document.addEventListener('DOMContentLoaded', async () => {
         showToast(err.message, true);
       }
     }
+  });
+
+  // Enterprise Financials controls
+  document.getElementById('fin-period-pills').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-fin-period]');
+    if (!btn) return;
+    state.finPeriod = btn.dataset.finPeriod;
+    state.finTrendExpanded = false;
+    document.querySelectorAll('[data-fin-period]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.finPeriod === state.finPeriod);
+    });
+    try {
+      await loadFinancials();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('fin-store-filter').addEventListener('change', async (e) => {
+    state.finStoreId = e.target.value;
+    state.finTrendExpanded = false;
+    try {
+      await loadFinancials();
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-fin-trend-toggle').addEventListener('click', () => {
+    state.finTrendExpanded = !state.finTrendExpanded;
+    renderFinancials();
+  });
+
+  document.getElementById('btn-fin-refresh').addEventListener('click', async () => {
+    try {
+      await loadFinancials();
+      showToast('Financial report updated');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  document.getElementById('btn-fin-export').addEventListener('click', () => {
+    const rep = state.financials;
+    if (!rep) return;
+    const s = rep.summary || {};
+    const lines = [
+      ['Enterprise Financials', rep.periodLabel],
+      ['Paid Revenue (Subtotal)', s.paidSubtotal],
+      ['GST (5%)', s.paidGst],
+      ['Paid Grand Total', s.paidGrandTotal],
+      ['Pending Receivables', s.pendingGrandTotal],
+      ['Average Order Value', s.averageOrderValue],
+      ['Valid Orders', s.validOrders],
+      ['Cancelled Orders', s.cancelledOrders],
+      [],
+      ['Store', 'Orders', 'Paid Revenue', 'GST', 'Grand Total', 'Pending', 'Top Item'],
+      ...(rep.storeBreakdown || []).map((st) => [
+        `"${st.name.replace(/"/g, '""')}"`,
+        st.ordersCount,
+        st.paidRevenue,
+        st.gstCollected,
+        st.paidGrandTotal,
+        st.pendingCollection,
+        `"${(st.topItem || '').replace(/"/g, '""')}"`,
+      ]),
+      [],
+      ['Top Performing Items', 'Category', 'Units Sold', 'Revenue'],
+      ...(rep.topPerformers || []).map((it) => [
+        `"${it.name.replace(/"/g, '""')}"`,
+        `"${it.category}"`,
+        it.unitsSold,
+        it.revenue,
+      ]),
+      [],
+      ['Items Needing Review', 'Category', 'Units Sold', 'In Stock', 'Review Reason'],
+      ...(rep.needsReview || []).map((it) => [
+        `"${it.name.replace(/"/g, '""')}"`,
+        `"${it.category}"`,
+        it.unitsSold,
+        it.inStock ? 'Yes' : 'No',
+        `"${(it.reviewReason || '').replace(/"/g, '""')}"`,
+      ]),
+    ];
+    const csv = lines.map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `digimenu-enterprise-financials-${rep.period}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Enterprise financial CSV exported');
   });
 
   // DB Controls, Live Checkup & SQL Inspector

@@ -1,4 +1,5 @@
 const { prisma } = require('../config/db');
+const { getPeriodRange, buildFinancialReport } = require('../utils/financialReportBuilder');
 
 const REQUIRED_TABLES = [
   'stores',
@@ -626,6 +627,87 @@ exports.runReadOnlyQuery = async (req, res, next) => {
       success: true,
       count: Array.isArray(serialized) ? serialized.length : 0,
       data: serialized,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Enterprise Daily/Weekly/Monthly/All-Time financial analytics (All stores or per-store)
+// @route   GET /api/superadmin/db/financials?period=daily|weekly|monthly|all&storeId=all|<id>
+exports.getEnterpriseFinancials = async (req, res, next) => {
+  try {
+    const periodInfo = getPeriodRange(req.query.period || 'monthly');
+    const storeIdParam = req.query.storeId && req.query.storeId !== 'all' ? req.query.storeId : null;
+
+    const orderWhere = {};
+    if (storeIdParam) orderWhere.storeId = storeIdParam;
+    if (periodInfo.start) {
+      orderWhere.createdAt = { gte: periodInfo.start, lte: periodInfo.end };
+    }
+
+    const prevWhere = periodInfo.prevStart
+      ? {
+          ...(storeIdParam ? { storeId: storeIdParam } : {}),
+          createdAt: { gte: periodInfo.prevStart, lte: periodInfo.prevEnd },
+        }
+      : null;
+
+    const menuWhere = storeIdParam ? { storeId: storeIdParam } : {};
+
+    const [stores, orders, previousOrders, menuItems] = await Promise.all([
+      prisma.store.findMany({
+        select: { id: true, name: true, slug: true, isActive: true, plan: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.order.findMany({
+        where: orderWhere,
+        include: {
+          items: {
+            include: {
+              menuItem: {
+                select: {
+                  id: true,
+                  category: { select: { name: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prevWhere
+        ? prisma.order.findMany({
+            where: prevWhere,
+            select: { id: true, totalAmount: true, status: true, paymentStatus: true, storeId: true },
+          })
+        : Promise.resolve([]),
+      prisma.menuItem.findMany({
+        where: menuWhere,
+        include: {
+          category: { select: { name: true } },
+          store: { select: { name: true } },
+        },
+      }),
+    ]);
+
+    const scopedStores = storeIdParam ? stores.filter((s) => s.id === storeIdParam) : stores;
+
+    const report = buildFinancialReport({
+      periodInfo,
+      orders,
+      previousOrders,
+      menuItems,
+      stores: scopedStores,
+    });
+
+    res.status(200).json({
+      success: true,
+      data: {
+        ...report,
+        selectedStoreId: storeIdParam || 'all',
+        availableStores: stores,
+      },
     });
   } catch (error) {
     next(error);
